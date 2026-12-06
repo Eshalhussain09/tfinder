@@ -199,7 +199,7 @@
       } else if (screen === "stu_meetings") {
         const data = await api("/api/student/meetings");
         state.meetings = data.meetings || [];
-      } else if (screen === "fac_home") {
+      } else if (screen === "fac_home" || screen === "fac_requests") {
         const data = await api("/api/faculty/home");
         state.facHome = data;
       } else if (screen === "fac_schedule") {
@@ -279,9 +279,10 @@
     const unreadMsgs = state.user.unread_msgs || 0;
     let items = [];
     if (r === "faculty") {
+      const pendingBadge = (state.facHome?.requests || []).filter((req) => req.status === "Pending").length;
       items = [
         { id: "fac_home", icon: "home", label: "Home" },
-        { id: "fac_requests_jump", icon: "inbox", label: "Requests" },
+        { id: "fac_requests", icon: "inbox", label: "Requests", badge: pendingBadge },
         { id: "fac_schedule", icon: "calendar_month", label: "Schedule" },
         { id: "messages", icon: "chat_bubble", label: "Messages", badge: unreadMsgs },
         { id: "fac_more", icon: "tune", label: "More" },
@@ -306,7 +307,7 @@
     return `
       <nav class="bottom-nav" aria-label="Primary navigation">
         ${items.map((it) => {
-          const active = state.screen === it.id || (it.id === "fac_home" && state.screen === "fac_requests_jump");
+          const active = state.screen === it.id;
           return `
             <button class="nav-item ${active ? "active" : ""}" data-nav="${it.id}">
               <span class="nav-pill"><span class="material-symbols-rounded ${active ? "filled" : ""}">${it.icon}</span></span>
@@ -839,6 +840,38 @@
   }
 
   // ---------------- FACULTY SCREENS ----------------
+  function renderFacultyRequestCards(filtered, emptyLabel) {
+    if (!filtered.length) {
+      return `
+        <div class="empty-state">
+          <div class="empty-icon"><span class="material-symbols-rounded">inbox</span></div>
+          <h2 class="h2">No ${esc(emptyLabel)} requests</h2>
+          <p class="caption">New student and visitor inquiries appear here in real time.</p>
+        </div>
+      `;
+    }
+    return filtered.map((r) => `
+      <div class="card">
+        <div class="section-header">
+          <div>
+            <h3 class="card-title">${esc(r.student_name || r.visitor_name || "Guest")}</h3>
+            <p class="card-sub">${esc(r.roll_or_id || r.visitor_contact || "")} • ${esc(r.slot_label)}</p>
+          </div>
+          ${!r.student_id ? `<span class="role-pill">Visitor</span>` : statusBadge(r.status)}
+        </div>
+        <p style="margin:0;font-size:15px"><strong>${esc(r.reason)}:</strong> ${esc(r.description || "No additional note")}</p>
+        ${r.suggested_slot ? `<p class="caption">Suggested: ${esc(r.suggested_slot)}</p>` : ""}
+        ${r.status === "Pending" ? `
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" data-fac-act="accept" data-req-id="${r.id}">Accept</button>
+            <button class="btn btn-secondary btn-sm" data-fac-suggest="${r.id}">Suggest Time</button>
+            <button class="btn btn-danger-outline btn-sm" data-fac-act="decline" data-req-id="${r.id}">Decline</button>
+          </div>
+        ` : ""}
+      </div>
+    `).join("");
+  }
+
   function renderFacultyHome() {
     const p = state.facHome?.profile || {};
     const reqs = state.facHome?.requests || [];
@@ -875,39 +908,46 @@
 
         <div class="section-header" id="fac-requests-sec">
           <h2 class="h2">Meeting & Visitor Requests</h2>
-          <span class="status-pill status-busy">${pendingCount} Pending</span>
+          <button class="btn btn-text" id="fac-open-reqs">${pendingCount} Pending →</button>
         </div>
 
         <div class="segmented">
           ${tabs.map((t) => `<button class="seg-btn ${state.facReqTab === t ? "active" : ""}" data-fac-tab="${t}">${t}</button>`).join("")}
         </div>
 
-        ${!filtered.length ? `
-          <div class="empty-state">
-            <div class="empty-icon"><span class="material-symbols-rounded">inbox</span></div>
-            <h2 class="h2">No ${esc(state.facReqTab.toLowerCase())} requests</h2>
-            <p class="caption">New student and visitor inquiries appear here in real time.</p>
-          </div>
-        ` : filtered.map((r) => `
-          <div class="card">
-            <div class="section-header">
-              <div>
-                <h3 class="card-title">${esc(r.student_name || r.visitor_name || "Guest")}</h3>
-                <p class="card-sub">${esc(r.roll_or_id || r.visitor_contact || "")} • ${esc(r.slot_label)}</p>
-              </div>
-              ${!r.student_id ? `<span class="role-pill">Visitor</span>` : statusBadge(r.status)}
-            </div>
-            <p style="margin:0;font-size:15px"><strong>${esc(r.reason)}:</strong> ${esc(r.description || "No additional note")}</p>
-            ${r.suggested_slot ? `<p class="caption">Suggested: ${esc(r.suggested_slot)}</p>` : ""}
-            ${r.status === "Pending" ? `
-              <div class="btn-row">
-                <button class="btn btn-primary btn-sm" data-fac-act="accept" data-req-id="${r.id}">Accept</button>
-                <button class="btn btn-secondary btn-sm" data-fac-suggest="${r.id}">Suggest Time</button>
-                <button class="btn btn-danger-outline btn-sm" data-fac-act="decline" data-req-id="${r.id}">Decline</button>
-              </div>
-            ` : ""}
-          </div>
-        `).join("")}
+        ${renderFacultyRequestCards(filtered, state.facReqTab.toLowerCase())}
+      </main>
+      ${renderBottomNav()}
+    `;
+  }
+
+  function renderFacultyRequests() {
+    const reqs = state.facHome?.requests || [];
+    const tabs = ["Pending", "Accepted", "Visitor"];
+    const counts = {
+      Pending: reqs.filter((r) => !!r.student_id && (r.status === "Pending" || r.status === "Suggested Time")).length,
+      Accepted: reqs.filter((r) => r.status === "Accepted").length,
+      Visitor: reqs.filter((r) => !r.student_id && r.status === "Pending").length,
+    };
+    const filtered = reqs.filter((r) => {
+      if (state.facReqTab === "Visitor") return !r.student_id && r.status === "Pending";
+      if (state.facReqTab === "Pending") return !!r.student_id && (r.status === "Pending" || r.status === "Suggested Time");
+      return r.status === "Accepted";
+    });
+
+    return `
+      ${renderHeader("Requests")}
+      <main class="main-content with-nav">
+        <div class="section-header">
+          <h1 class="h1">Requests</h1>
+          <span class="status-pill status-busy">${reqs.filter((r) => r.status === "Pending").length} Pending</span>
+        </div>
+
+        <div class="segmented">
+          ${tabs.map((t) => `<button class="seg-btn ${state.facReqTab === t ? "active" : ""}" data-fac-tab="${t}">${t} (${counts[t]})</button>`).join("")}
+        </div>
+
+        ${state.loading ? `<div class="skeleton"></div><div class="skeleton"></div>` : renderFacultyRequestCards(filtered, state.facReqTab.toLowerCase())}
       </main>
       ${renderBottomNav()}
     `;
@@ -1454,6 +1494,7 @@
       case "req_form": html = renderRequestForm(); break;
       case "stu_meetings": html = renderStudentMeetings(); break;
       case "fac_home": html = renderFacultyHome(); break;
+      case "fac_requests": html = renderFacultyRequests(); break;
       case "fac_status": html = renderFacultyStatus(); break;
       case "fac_schedule": html = renderFacultySchedule(); break;
       case "fac_more": html = renderFacultyMore(); break;
@@ -1655,14 +1696,6 @@
     document.querySelectorAll("[data-nav]").forEach((btn) => {
       btn.onclick = () => {
         const target = btn.dataset.nav;
-        if (target === "fac_requests_jump") {
-          if (state.screen !== "fac_home") {
-            navigate("fac_home");
-          } else {
-            document.getElementById("fac-requests-sec")?.scrollIntoView({ behavior: "smooth" });
-          }
-          return;
-        }
         state.history = [];
         navigate(target, false);
       };
@@ -1869,6 +1902,8 @@
     // Faculty Home & Requests
     const goSt = document.getElementById("fac-go-status");
     if (goSt) goSt.onclick = () => { state.statusDraft = null; navigate("fac_status"); };
+    const openReqs = document.getElementById("fac-open-reqs");
+    if (openReqs) openReqs.onclick = () => { state.history = []; navigate("fac_requests", false); };
     document.querySelectorAll("[data-fac-tab]").forEach((b) => {
       b.onclick = () => { state.facReqTab = b.dataset.facTab; render(); };
     });
@@ -1876,6 +1911,7 @@
       b.onclick = async () => {
         const reqId = b.dataset.reqId;
         const act = b.dataset.facAct;
+        const reloadTarget = state.screen === "fac_requests" ? "fac_requests" : "fac_home";
         await api(`/api/faculty/requests/${reqId}/respond`, { method: "POST", body: JSON.stringify({ action: act }) });
         toast(
           act === "accept" ? "Request accepted — student notified." : "Request declined.",
@@ -1883,15 +1919,16 @@
           "Undo",
           async () => {
             await api(`/api/faculty/requests/${reqId}/respond`, { method: "POST", body: JSON.stringify({ action: "undo" }) });
-            loadScreenData("fac_home");
+            loadScreenData(reloadTarget);
           }
         );
-        loadScreenData("fac_home");
+        loadScreenData(reloadTarget);
       };
     });
     document.querySelectorAll("[data-fac-suggest]").forEach((b) => {
       b.onclick = () => {
         const freeSlots = state.facHome?.free_slots || [];
+        const reloadTarget = state.screen === "fac_requests" ? "fac_requests" : "fac_home";
         openModal(`
           <h2 class="h2">Suggest Alternate Slot</h2>
           <p class="caption">Choose one of your open timetable slots or type a custom time:</p>
@@ -1917,7 +1954,7 @@
           });
           closeModal();
           toast(`Suggested ${val} to student.`);
-          loadScreenData("fac_home");
+          loadScreenData(reloadTarget);
         };
       };
     });
