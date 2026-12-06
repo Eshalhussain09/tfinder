@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: tfinder-app
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    envVars:
+      - key: TFINDER_SECRET
+        generateValue: true
+      - key: TFINDER_SEED_DEMO
+        value: "1"
+      - key: PYTHON_VERSION
+        value: 3.11.9
